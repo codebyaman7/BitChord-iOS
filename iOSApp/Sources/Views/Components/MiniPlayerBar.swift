@@ -69,13 +69,13 @@ public struct MiniPlayerBar: View {
                 }
                 .frame(height: 2)
             }
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(Color.primary.opacity(0.1), lineWidth: 0.5)
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .stroke(Color.white.opacity(0.15), lineWidth: 0.6)
             )
-            .shadow(color: .black.opacity(0.22), radius: 14, y: 6)
-            .padding(.horizontal, 12)
+            .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
+            .padding(.horizontal, 16)
             .contentShape(Rectangle())
             .onTapGesture {
                 appState.isNowPlayingPresented = true

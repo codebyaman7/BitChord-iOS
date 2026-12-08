@@ -195,50 +195,79 @@ public struct ArtistDetailView: View {
     public var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 20) {
-                VStack(spacing: 12) {
-                    ArtworkImage(urlString: artistPage?.thumbnailUrl, targetPx: ArtworkSize.headerPx, cornerRadius: 90, isCircle: true)
-                        .frame(width: 170, height: 170)
-                        .shadow(color: .black.opacity(0.3), radius: 14, y: 8)
-                        .padding(.top, 12)
+                VStack(spacing: 14) {
+                    ArtworkImage(urlString: artistPage?.thumbnailUrl, targetPx: ArtworkSize.headerPx, cornerRadius: 0)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 340)
+                        .clipped()
+                        .mask(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .white, location: 0.0),
+                                    .init(color: .white, location: 0.55),
+                                    .init(color: .clear, location: 1.0)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        .overlay(alignment: .bottom) {
+                            VStack(spacing: 6) {
+                                Text(artistPage?.name ?? name)
+                                    .font(.system(size: 32, weight: .heavy, design: .rounded))
+                                    .foregroundColor(.white)
+                                    .multilineTextAlignment(.center)
+                                if let stats = artistPage?.monthlyListenerCount ?? artistPage?.subscriberCountText {
+                                    Text(stats)
+                                        .font(.subheadline)
+                                        .foregroundColor(.white.opacity(0.75))
+                                }
+                            }
+                            .padding(.bottom, 12)
+                        }
 
-                    Text(artistPage?.name ?? name)
-                        .font(.title.bold())
-                        .multilineTextAlignment(.center)
-
-                    if let stats = artistPage?.monthlyListenerCount ?? artistPage?.subscriberCountText {
-                        Text(stats)
-                            .font(.subheadline)
-                            .foregroundColor(.secondary)
-                    }
-
-                    HStack(spacing: 12) {
+                    // BitChord Artist Action Row (Shuffle circle + Large White Play circle + Star circle)
+                    HStack(spacing: 22) {
                         if let shuffleTarget = artistPage?.shuffle {
                             Button {
                                 startWatchTarget(shuffleTarget)
                             } label: {
-                                Label("Shuffle", systemImage: "shuffle")
-                                    .font(.subheadline.weight(.semibold))
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 11)
-                                    .background(BitChordTheme.accentRed, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                Image(systemName: "shuffle")
+                                    .font(.title3.weight(.semibold))
                                     .foregroundColor(.white)
+                                    .frame(width: 48, height: 48)
+                                    .background(.ultraThinMaterial, in: Circle())
                             }
+                        }
+
+                        Button {
+                            if let songs = artistPage?.songs, !songs.isEmpty {
+                                AudioEngine.shared.playContext(songs, startAt: 0, source: QueueSource(title: artistPage?.name ?? name, type: .browse, id: browseId))
+                            } else if let radioTarget = artistPage?.radio {
+                                startWatchTarget(radioTarget)
+                            }
+                        } label: {
+                            Image(systemName: "play.fill")
+                                .font(.title2)
+                                .foregroundColor(.black)
+                                .frame(width: 64, height: 64)
+                                .background(Color.white, in: Circle())
+                                .shadow(color: .black.opacity(0.35), radius: 12, y: 6)
                         }
 
                         if let radioTarget = artistPage?.radio {
                             Button {
                                 startWatchTarget(radioTarget)
                             } label: {
-                                Label("Radio", systemImage: "dot.radiowaves.left.and.right")
-                                    .font(.subheadline.weight(.semibold))
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 11)
-                                    .background(Color(UIColor.secondarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                    .foregroundColor(.primary)
+                                Image(systemName: "dot.radiowaves.left.and.right")
+                                    .font(.title3.weight(.semibold))
+                                    .foregroundColor(.white)
+                                    .frame(width: 48, height: 48)
+                                    .background(.ultraThinMaterial, in: Circle())
                             }
                         }
                     }
-                    .padding(.horizontal, 20)
+                    .padding(.bottom, 8)
                 }
                 .frame(maxWidth: .infinity)
 

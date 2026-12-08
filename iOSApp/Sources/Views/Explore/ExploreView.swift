@@ -70,8 +70,9 @@ public struct ExploreView: View {
                     }
                 }
                 .padding(.top, 8)
-                .padding(.bottom, 100)
+                .padding(.bottom, 150)
             }
+            .background(BitChordTheme.oledBlack.ignoresSafeArea())
             .navigationTitle("Explore")
             .refreshable { await loadExplore() }
             .navigationDestination(for: NavigationTarget.self) { target in

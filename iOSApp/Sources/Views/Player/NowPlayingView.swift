@@ -14,8 +14,20 @@ public struct NowPlayingView: View {
     @State private var showEqualizer = false
     @State private var isDraggingScrubber = false
     @State private var dragTime: TimeInterval = 0
+    @State private var inlineLyrics: [LyricLine] = []
 
     public init() {}
+
+    private var currentInlineLyricText: String? {
+        guard !inlineLyrics.isEmpty else { return nil }
+        let posMs = Int64(audio.currentTime * 1000.0)
+        var current: LyricLine?
+        for line in inlineLyrics where line.timeMs > 0 {
+            if line.timeMs <= posMs { current = line } else { break }
+        }
+        guard let line = current, !line.isInstrumental else { return nil }
+        return line.text
+    }
 
     public var body: some View {
         ZStack {
@@ -26,37 +38,42 @@ public struct NowPlayingView: View {
             )
 
             if let song = audio.currentSong {
-                VStack(spacing: 0) {
-                    topBar(song: song)
-
-                    if showLyrics {
-                        SyncedLyricsView(song: song)
-                            .transition(.opacity)
-                    } else {
-                        artworkStage(song: song)
-                            .transition(.opacity)
-                    }
-
-                    Spacer(minLength: 10)
-
-                    trackHeader(song: song)
-                    scrubberBar
-                    transportControls
-                    bottomBar(song: song)
+                if showLyrics {
+                    lyricsFullStage(song: song)
+                        .transition(.opacity)
+                } else {
+                    coverFullStage(song: song)
+                        .transition(.opacity)
                 }
-                .padding(.horizontal, 24)
-                .padding(.bottom, 20)
             } else {
-                Text("Nothing Playing")
-                    .foregroundColor(.white.opacity(0.7))
+                VStack {
+                    Button("Close") { dismiss() }
+                    Text("Nothing Playing").foregroundColor(.white.opacity(0.7))
+                }
             }
         }
         .preferredColorScheme(.dark)
+        .task(id: audio.currentSong?.videoId) {
+            inlineLyrics = []
+            guard let s = audio.currentSong else { return }
+            if let res = await LyricsRepository.shared.lyrics(
+                videoId: s.videoId,
+                title: s.title,
+                artist: s.artist,
+                durationMs: s.durationMillis,
+                album: s.albumName,
+                enabledSources: appState.enabledLyricsSources,
+                order: appState.lyricsSourceOrder,
+                preferSyllableSync: appState.preferSyllableSync
+            ) {
+                inlineLyrics = res.lines
+            }
+        }
         .sheet(isPresented: $showQueue) {
-            UpNextQueueView()
+            UpNextQueueView().preferredColorScheme(.dark)
         }
         .sheet(isPresented: $showNerdStats) {
-            NerdStatsSheet()
+            NerdStatsSheet().preferredColorScheme(.dark)
         }
         .sheet(isPresented: $showEqualizer) {
             NavigationStack {
@@ -67,127 +84,207 @@ public struct NowPlayingView: View {
                         }
                     }
             }
+            .preferredColorScheme(.dark)
         }
     }
 
-    private func topBar(song: Song) -> some View {
-        VStack(spacing: 10) {
-            Capsule()
-                .fill(Color.white.opacity(0.35))
-                .frame(width: 38, height: 5)
-                .padding(.top, 10)
+    // MARK: - BitChord Full-Bleed Artwork Stage (matches Banner.png center phone)
 
-            HStack {
-                Button {
-                    dismiss()
-                } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.body.weight(.semibold))
-                        .foregroundColor(.white.opacity(0.85))
-                        .frame(width: 36, height: 36)
-                        .background(Color.white.opacity(0.12), in: Circle())
+    private func coverFullStage(song: Song) -> some View {
+        GeometryReader { geo in
+            let artHeight = geo.size.height * 0.56
+
+            ZStack(alignment: .top) {
+                // Full-bleed edge-to-edge album art fading seamlessly into the mesh backdrop
+                ArtworkImage(urlString: song.thumbnailUrl, targetPx: ArtworkSize.playerPx, cornerRadius: 0)
+                    .frame(width: geo.size.width, height: artHeight)
+                    .clipped()
+                    .mask(
+                        LinearGradient(
+                            stops: [
+                                .init(color: .white, location: 0.0),
+                                .init(color: .white, location: 0.62),
+                                .init(color: .clear, location: 1.0)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .ignoresSafeArea(edges: .top)
+
+                VStack(spacing: 0) {
+                    // Top header over artwork
+                    VStack(spacing: 6) {
+                        Capsule()
+                            .fill(Color.white.opacity(0.48))
+                            .frame(width: 38, height: 4)
+                            .padding(.top, 10)
+
+                        HStack {
+                            Button {
+                                dismiss()
+                            } label: {
+                                Image(systemName: "chevron.down")
+                                    .font(.subheadline.weight(.bold))
+                                    .foregroundColor(.white.opacity(0.9))
+                                    .frame(width: 32, height: 32)
+                                    .background(Color.black.opacity(0.28), in: Circle())
+                            }
+
+                            Spacer()
+
+                            if let src = song.playbackSource {
+                                Text("Playing from \(src)")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundColor(.white.opacity(0.92))
+                                    .shadow(color: .black.opacity(0.6), radius: 6, y: 1)
+                                    .lineLimit(1)
+                            }
+
+                            Spacer()
+
+                            Color.clear.frame(width: 32, height: 32)
+                        }
+                        .padding(.horizontal, 18)
+                    }
+
+                    Spacer()
+
+                    // Track info + Star / More buttons
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(alignment: .center, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text(song.title)
+                                        .font(.system(size: 23, weight: .bold, design: .rounded))
+                                        .foregroundColor(.white)
+                                        .lineLimit(1)
+                                    if song.isExplicit == true {
+                                        Text("E")
+                                            .font(.system(size: 9, weight: .bold))
+                                            .padding(.horizontal, 4)
+                                            .padding(.vertical, 1)
+                                            .background(Color.white.opacity(0.24), in: RoundedRectangle(cornerRadius: 3))
+                                            .foregroundColor(.white)
+                                    }
+                                }
+
+                                Text(song.artist)
+                                    .font(.system(size: 18, weight: .regular))
+                                    .foregroundColor(.white.opacity(0.76))
+                                    .lineLimit(1)
+                            }
+
+                            Spacer()
+
+                            Button {
+                                appState.toggleLike(song: song)
+                            } label: {
+                                let liked = appState.likedVideoIds.contains(song.videoId)
+                                Image(systemName: liked ? "star.fill" : "star")
+                                    .font(.body.weight(.semibold))
+                                    .foregroundColor(liked ? BitChordTheme.accentRed : .white)
+                                    .frame(width: 36, height: 36)
+                                    .background(Color.white.opacity(0.16), in: Circle())
+                            }
+
+                            Menu {
+                                moreMenu(song: song)
+                            } label: {
+                                Image(systemName: "ellipsis")
+                                    .font(.body.weight(.semibold))
+                                    .foregroundColor(.white)
+                                    .frame(width: 36, height: 36)
+                                    .background(Color.white.opacity(0.16), in: Circle())
+                            }
+                        }
+
+                        // Inline Live Lyric Line (matches BitChord Banner.png!)
+                        if let liveLine = currentInlineLyricText {
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.25)) {
+                                    showLyrics = true
+                                }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Text(liveLine)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundColor(.white.opacity(0.88))
+                                        .lineLimit(1)
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2.bold())
+                                        .foregroundColor(.white.opacity(0.6))
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        scrubberBar
+                        transportControls
+                        bottomRow
+                    }
+                    .padding(.horizontal, 22)
+                    .padding(.bottom, 22)
                 }
+            }
+        }
+    }
 
-                Spacer()
+    // MARK: - BitChord Full-Screen Lyrics Stage (matches Banner.png left phone)
 
-                if let src = song.playbackSource {
-                    VStack(spacing: 1) {
-                        Text("PLAYING FROM")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundColor(.white.opacity(0.55))
-                        Text(src)
-                            .font(.caption.weight(.semibold))
-                            .foregroundColor(.white.opacity(0.9))
+    private func lyricsFullStage(song: Song) -> some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 12) {
+                ArtworkImage(urlString: song.thumbnailUrl, targetPx: ArtworkSize.rowPx, cornerRadius: 8)
+                    .frame(width: 44, height: 44)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        if song.isExplicit == true {
+                            Text("E")
+                                .font(.system(size: 9, weight: .bold))
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 1)
+                                .background(Color.white.opacity(0.24), in: RoundedRectangle(cornerRadius: 3))
+                                .foregroundColor(.white)
+                        }
+                        Text(song.title)
+                            .font(.subheadline.bold())
+                            .foregroundColor(.white)
                             .lineLimit(1)
                     }
+                    Text(song.artist)
+                        .font(.caption)
+                        .foregroundColor(.white.opacity(0.7))
+                        .lineLimit(1)
                 }
 
                 Spacer()
 
-                Menu {
-                    moreMenu(song: song)
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.body.weight(.semibold))
-                        .foregroundColor(.white.opacity(0.85))
-                        .frame(width: 36, height: 36)
-                        .background(Color.white.opacity(0.12), in: Circle())
-                }
-            }
-        }
-        .padding(.bottom, 8)
-    }
-
-    private func artworkStage(song: Song) -> some View {
-        VStack {
-            Spacer(minLength: 8)
-            ArtworkImage(urlString: song.thumbnailUrl, targetPx: ArtworkSize.playerPx, cornerRadius: 18)
-                .aspectRatio(1, contentMode: .fit)
-                .frame(maxWidth: 340, maxHeight: 340)
-                .scaleEffect(audio.isPlaying ? 1.0 : 0.88)
-                .shadow(color: .black.opacity(audio.isPlaying ? 0.52 : 0.25), radius: audio.isPlaying ? 28 : 12, y: audio.isPlaying ? 16 : 6)
-                .animation(.spring(response: 0.45, dampingFraction: 0.78), value: audio.isPlaying)
-            Spacer(minLength: 8)
-        }
-    }
-
-    private func trackHeader(song: Song) -> some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(song.title)
-                        .font(.title3.bold())
-                        .foregroundColor(.white)
-                        .lineLimit(1)
-                    if song.isExplicit == true {
-                        Text("E")
-                            .font(.system(size: 9, weight: .bold))
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 1)
-                            .background(Color.white.opacity(0.24), in: RoundedRectangle(cornerRadius: 3))
-                            .foregroundColor(.white)
-                    }
-                }
-
-                Text(song.artist)
-                    .font(.body)
-                    .foregroundColor(.white.opacity(0.75))
-                    .lineLimit(1)
-            }
-
-            Spacer()
-
-            if let stats = audio.nerdStats {
                 Button {
-                    showNerdStats = true
-                } label: {
-                    HStack(spacing: 4) {
-                        if stats.isLossless {
-                            Image(systemName: "waveform.path.ecg")
-                                .font(.caption2)
-                        }
-                        Text(stats.qualityLabel)
-                            .font(.system(size: 10, weight: .bold))
+                    withAnimation(.easeInOut(duration: 0.25)) {
+                        showLyrics = false
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Color.white.opacity(0.16), in: Capsule())
-                    .foregroundColor(.white)
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption.bold())
+                        .foregroundColor(.white)
+                        .frame(width: 32, height: 32)
+                        .background(Color.white.opacity(0.16), in: Circle())
                 }
             }
+            .padding(.horizontal, 22)
+            .padding(.top, 14)
 
-            Button {
-                appState.toggleLike(song: song)
-            } label: {
-                let liked = appState.likedVideoIds.contains(song.videoId)
-                Image(systemName: liked ? "heart.fill" : "heart")
-                    .font(.title3)
-                    .foregroundColor(liked ? BitChordTheme.accentRed : .white.opacity(0.85))
-                    .frame(width: 36, height: 36)
-                    .background(Color.white.opacity(0.12), in: Circle())
-            }
+            SyncedLyricsView(song: song)
+                .padding(.horizontal, 22)
+
+            scrubberBar
+                .padding(.horizontal, 22)
+            transportControls
+                .padding(.horizontal, 22)
+                .padding(.bottom, 16)
         }
-        .padding(.bottom, 12)
     }
 
     private var scrubberBar: some View {
@@ -220,7 +317,7 @@ public struct NowPlayingView: View {
                 if audio.isBuffering {
                     Text("Buffering…")
                 } else if let err = audio.errorMessage {
-                    Text(err).foregroundColor(.red.opacity(0.9)).lineLimit(1)
+                    Text(err).foregroundColor(.red.opacity(0.95)).lineLimit(1)
                 }
                 Spacer()
                 Text("-\(formatTime(remaining))")
@@ -228,84 +325,87 @@ public struct NowPlayingView: View {
             .font(.caption.monospacedDigit())
             .foregroundColor(.white.opacity(0.65))
         }
-        .padding(.bottom, 16)
     }
 
     private var transportControls: some View {
-        HStack(spacing: 28) {
-            Button {
-                audio.toggleShuffle()
-            } label: {
-                Image(systemName: "shuffle")
-                    .font(.title3)
-                    .foregroundColor(audio.shuffleEnabled ? BitChordTheme.accentRed : .white.opacity(0.75))
-            }
-
+        HStack(spacing: 42) {
             Button {
                 audio.skipPrevious()
             } label: {
                 Image(systemName: "backward.fill")
-                    .font(.title)
+                    .font(.system(size: 30, weight: .bold))
                     .foregroundColor(.white)
             }
 
             Button {
                 audio.togglePlayPause()
             } label: {
-                ZStack {
-                    Circle()
-                        .fill(Color.white.opacity(0.18))
-                        .frame(width: 68, height: 68)
+                Group {
                     if audio.isBuffering {
-                        ProgressView()
-                            .tint(.white)
+                        ProgressView().tint(.white).scaleEffect(1.2)
                     } else {
                         Image(systemName: audio.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 30, weight: .semibold))
+                            .font(.system(size: 42, weight: .bold))
                             .foregroundColor(.white)
-                            .offset(x: audio.isPlaying ? 0 : 2)
                     }
                 }
+                .frame(width: 60, height: 56)
             }
 
             Button {
                 audio.skipNext()
             } label: {
                 Image(systemName: "forward.fill")
-                    .font(.title)
+                    .font(.system(size: 30, weight: .bold))
                     .foregroundColor(.white)
             }
-
-            Button {
-                audio.cycleRepeat()
-            } label: {
-                let icon = audio.repeatMode == .one ? "repeat.1" : "repeat"
-                Image(systemName: icon)
-                    .font(.title3)
-                    .foregroundColor(audio.repeatMode == .off ? .white.opacity(0.75) : BitChordTheme.accentRed)
-            }
         }
-        .padding(.bottom, 22)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 6)
     }
 
-    private func bottomBar(song: Song) -> some View {
+    private var bottomRow: some View {
         HStack {
+            Button {
+                audio.toggleShuffle()
+            } label: {
+                Image(systemName: "shuffle")
+                    .font(.body.weight(.semibold))
+                    .foregroundColor(audio.shuffleEnabled ? BitChordTheme.accentRed : .white.opacity(0.7))
+                    .frame(width: 36, height: 36)
+            }
+
+            Spacer()
+
             Button {
                 withAnimation(.easeInOut(duration: 0.25)) {
                     showLyrics.toggle()
                 }
             } label: {
                 Image(systemName: showLyrics ? "quote.bubble.fill" : "quote.bubble")
-                    .font(.title3)
-                    .foregroundColor(showLyrics ? BitChordTheme.accentRed : .white.opacity(0.8))
-                    .frame(width: 44, height: 44)
-                    .background(showLyrics ? Color.white.opacity(0.18) : Color.clear, in: Circle())
+                    .font(.body.weight(.semibold))
+                    .foregroundColor(showLyrics ? BitChordTheme.accentRed : .white.opacity(0.75))
+                    .frame(width: 36, height: 36)
             }
 
             Spacer()
 
+            if let stats = audio.nerdStats {
+                Button {
+                    showNerdStats = true
+                } label: {
+                    Text(stats.qualityLabel)
+                        .font(.system(size: 10, weight: .bold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Color.white.opacity(0.14), in: Capsule())
+                        .foregroundColor(.white.opacity(0.9))
+                }
+                Spacer()
+            }
+
             AirPlayButton()
-                .frame(width: 44, height: 44)
+                .frame(width: 36, height: 36)
 
             Spacer()
 
@@ -313,9 +413,21 @@ public struct NowPlayingView: View {
                 showQueue = true
             } label: {
                 Image(systemName: "list.bullet")
-                    .font(.title3)
-                    .foregroundColor(.white.opacity(0.8))
-                    .frame(width: 44, height: 44)
+                    .font(.body.weight(.semibold))
+                    .foregroundColor(.white.opacity(0.75))
+                    .frame(width: 36, height: 36)
+            }
+
+            Spacer()
+
+            Button {
+                audio.cycleRepeat()
+            } label: {
+                let icon = audio.repeatMode == .one ? "repeat.1" : "repeat"
+                Image(systemName: icon)
+                    .font(.body.weight(.semibold))
+                    .foregroundColor(audio.repeatMode == .off ? .white.opacity(0.7) : BitChordTheme.accentRed)
+                    .frame(width: 36, height: 36)
             }
         }
     }

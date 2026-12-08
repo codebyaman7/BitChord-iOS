@@ -49,6 +49,7 @@ public final class AudioEngine: ObservableObject {
 
     private var timeObserver: Any?
     private weak var observedPlayer: AVPlayer?
+    private var statusObservation: NSKeyValueObservation?
     private var endObserver: NSObjectProtocol?
     private var sleepTimerTask: Task<Void, Never>?
     private var loadTask: Task<Void, Never>?
@@ -56,6 +57,8 @@ public final class AudioEngine: ObservableObject {
     private var isCrossfading = false
     private var crossfadedNextIndex: Int?
     private var requestedAutoPlaySeeds = Set<String>()
+    private var activeClientName: String?
+    private var retriedTrackIds = Set<String>()
     private var maxKbpsProvider: () -> Int = { Int.max }
 
     private init() {
@@ -346,10 +349,16 @@ public final class AudioEngine: ObservableObject {
                         maxKbps: maxKbpsProvider()
                     )
                     if Task.isCancelled { return }
-                    let asset = AVURLAsset(
-                        url: resolved.url,
-                        options: ["AVURLAssetHTTPHeaderFieldsKey": resolved.headers]
-                    )
+                    self.activeClientName = resolved.clientName
+                    let asset: AVURLAsset
+                    if resolved.headers.isEmpty {
+                        asset = AVURLAsset(url: resolved.url)
+                    } else {
+                        asset = AVURLAsset(
+                            url: resolved.url,
+                            options: ["AVURLAssetHTTPHeaderFieldsKey": resolved.headers]
+                        )
+                    }
                     item = AVPlayerItem(asset: asset)
                     self.nerdStats = NerdStatsSnapshot(
                         videoId: song.videoId,
@@ -392,8 +401,32 @@ public final class AudioEngine: ObservableObject {
         if let prevObs = timeObserver, let prevPlayer = observedPlayer {
             prevPlayer.removeTimeObserver(prevObs)
         }
+        statusObservation?.invalidate()
+        statusObservation = nil
         if let endObs = endObserver {
             NotificationCenter.default.removeObserver(endObs)
+        }
+
+        statusObservation = item.observe(\.status, options: [.new]) { [weak self] playerItem, _ in
+            Task { @MainActor in
+                guard let self = self else { return }
+                if playerItem.status == .readyToPlay {
+                    self.isBuffering = false
+                } else if playerItem.status == .failed {
+                    self.isBuffering = false
+                    self.isPlaying = false
+                    let errText = playerItem.error?.localizedDescription ?? "Stream playback failed"
+                    if let song = self.currentSong,
+                       let client = self.activeClientName,
+                       !self.retriedTrackIds.contains(song.videoId) {
+                        self.retriedTrackIds.insert(song.videoId)
+                        await StreamResolver.shared.excludeClient(client, for: song.videoId)
+                        self.loadCurrentTrack()
+                    } else {
+                        self.errorMessage = errText
+                    }
+                }
+            }
         }
 
         observedPlayer = player

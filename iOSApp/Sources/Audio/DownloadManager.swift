@@ -37,8 +37,11 @@ public final class DownloadManager: ObservableObject {
         Task {
             do {
                 let resolved = try await StreamResolver.shared.resolve(videoId: song.videoId, maxKbps: Int.max)
-                var req = URLRequest(url: resolved.url, timeoutInterval: 60)
-                for (k, v) in resolved.headers { req.setValue(v, forHTTPHeaderField: k) }
+                let targetURL = resolved.downloadURL ?? resolved.url
+                var req = URLRequest(url: targetURL, timeoutInterval: 60)
+                if resolved.downloadURL != nil {
+                    for (k, v) in resolved.headers { req.setValue(v, forHTTPHeaderField: k) }
+                }
 
                 let (tempURL, resp) = try await URLSession.shared.download(for: req)
                 guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {

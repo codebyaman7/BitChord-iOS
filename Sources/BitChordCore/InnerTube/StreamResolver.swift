@@ -3,6 +3,7 @@ import Foundation
 public struct ResolvedStream: Sendable {
     public let videoId: String
     public let url: URL
+    public let downloadURL: URL?
     public let headers: [String: String]
     public let mimeType: String
     public let codec: String
@@ -16,6 +17,7 @@ public struct ResolvedStream: Sendable {
     public init(
         videoId: String,
         url: URL,
+        downloadURL: URL? = nil,
         headers: [String: String],
         mimeType: String,
         codec: String,
@@ -28,6 +30,7 @@ public struct ResolvedStream: Sendable {
     ) {
         self.videoId = videoId
         self.url = url
+        self.downloadURL = downloadURL
         self.headers = headers
         self.mimeType = mimeType
         self.codec = codec
@@ -64,11 +67,12 @@ public actor StreamResolver {
     private let cacheTTL: TimeInterval = 45 * 60
     private let excludeTTL: TimeInterval = 10 * 60
 
-    /// Clients ordered by direct URL reliability and AVPlayer AAC/MP4 support on iOS.
+    /// VISIONOS is first because it returns Apple-native HLS (`hlsManifestUrl`) and direct AAC/MP4
+    /// without custom-header User-Agent locks that cause CoreMedia -12660 HTTP 403 in AVPlayer.
     private let clientOrder: [PlayerClientProfile] = [
-        .ios,
-        .androidVR,
         .visionOS,
+        .androidVR,
+        .ios,
         .androidMusic
     ]
 
@@ -152,6 +156,8 @@ public actor StreamResolver {
         guard let streaming = response["streamingData"] as? [String: Any] else { return nil }
         let adaptive = streaming["adaptiveFormats"] as? [[String: Any]] ?? []
         let legacy = streaming["formats"] as? [[String: Any]] ?? []
+        let hlsUrlString = streaming["hlsManifestUrl"] as? String
+        let hlsUrl = hlsUrlString.flatMap(URL.init(string:))
 
         let loudnessDb = ((response["playerConfig"] as? [String: Any])?["audioConfig"] as? [String: Any])?["loudnessDb"] as? Double
         let durationSeconds = ((response["videoDetails"] as? [String: Any])?["lengthSeconds"] as? String).flatMap(Double.init)
@@ -178,7 +184,6 @@ public actor StreamResolver {
             let sampleRate = (fmt["audioSampleRate"] as? String).flatMap(Int.init) ?? (fmt["audioSampleRate"] as? Int)
             let channels = fmt["audioChannels"] as? Int
             let lowerMime = mime.lowercased()
-            // iOS AVPlayer natively decodes audio/mp4 (AAC / ALAC) and audio/mpeg cleanly in background & AirPlay.
             let isNative = lowerMime.contains("audio/mp4") || lowerMime.contains("mp4a") || lowerMime.contains("audio/mpeg")
             let codec = extractCodec(from: mime)
             return Candidate(
@@ -192,22 +197,38 @@ public actor StreamResolver {
             )
         }
 
-        guard !candidates.isEmpty else { return nil }
         let native = candidates.filter { $0.isAVPlayerNative }
         let pool = native.isEmpty ? candidates : native
-
         let underCeiling = pool.filter { $0.kbps <= maxKbps }
-        let chosen: Candidate
-        if let bestUnder = underCeiling.max(by: { $0.kbps < $1.kbps }) {
-            chosen = bestUnder
-        } else {
-            chosen = pool.min(by: { $0.kbps < $1.kbps })!
+        let chosen = underCeiling.max(by: { $0.kbps < $1.kbps }) ?? pool.min(by: { $0.kbps < $1.kbps })
+
+        // VISIONOS requests carry no custom Origin/Referer/UA headers so AVPlayer streams natively.
+        let mediaHeaders: [String: String] = (client.clientName == "VISIONOS") ? [:] : client.mediaHeaders()
+
+        // Prefer Apple-native HLS manifest when VISIONOS provides one (exact duration & zero CoreMedia 403)
+        if client.clientName == "VISIONOS", let hls = hlsUrl {
+            return ResolvedStream(
+                videoId: videoId,
+                url: hls,
+                downloadURL: chosen?.url,
+                headers: [:],
+                mimeType: chosen?.mimeType ?? "application/vnd.apple.mpegurl",
+                codec: chosen?.codec ?? "AAC (HLS)",
+                bitrateKbps: chosen?.kbps ?? 128,
+                sampleRateHz: chosen?.sampleRateHz ?? 44100,
+                channels: chosen?.channels ?? 2,
+                loudnessDb: loudnessDb,
+                durationSeconds: durationSeconds,
+                clientName: client.clientName
+            )
         }
 
+        guard let chosen = chosen else { return nil }
         return ResolvedStream(
             videoId: videoId,
             url: chosen.url,
-            headers: client.mediaHeaders(),
+            downloadURL: chosen.url,
+            headers: mediaHeaders,
             mimeType: chosen.mimeType,
             codec: chosen.codec,
             bitrateKbps: chosen.kbps,
@@ -244,7 +265,9 @@ public actor StreamResolver {
     private func probe(url: URL, headers: [String: String]) async -> Bool {
         var req = URLRequest(url: url, timeoutInterval: 6)
         req.httpMethod = "GET"
-        req.setValue("bytes=0-1023", forHTTPHeaderField: "Range")
+        if !url.absoluteString.contains("manifest.googlevideo.com") {
+            req.setValue("bytes=0-1023", forHTTPHeaderField: "Range")
+        }
         for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
         do {
             let (_, resp) = try await session.data(for: req)

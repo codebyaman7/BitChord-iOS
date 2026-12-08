@@ -18,6 +18,7 @@ targets:
     sources:
       - path: iOSApp/Sources
       - path: iOSApp/Assets.xcassets
+      - path: iOSApp/LaunchScreen.storyboard
     info:
       path: iOSApp/Info.plist
     settings:

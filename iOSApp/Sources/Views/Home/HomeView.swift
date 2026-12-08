@@ -16,8 +16,14 @@ public struct HomeView: View {
         NavigationStack(path: $path) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 26) {
+                    bitChordHeader
+
+                    if appState.cookieString == nil {
+                        signInBanner
+                    }
+
                     if isLoading && shelves.isEmpty {
-                        ProgressView("Loading YouTube Music…")
+                        ProgressView("Loading BitChord…")
                             .frame(maxWidth: .infinity, minHeight: 280)
                     } else if let err = errorMessage, shelves.isEmpty {
                         VStack(spacing: 12) {
@@ -57,27 +63,11 @@ public struct HomeView: View {
                         }
                     }
                 }
-                .padding(.top, 8)
-                .padding(.bottom, 100)
+                .padding(.top, 6)
+                .padding(.bottom, 150)
             }
-            .navigationTitle("Home")
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    HStack(spacing: 14) {
-                        Button {
-                            appState.isSettingsPresented = true
-                        } label: {
-                            if let thumb = appState.account?.thumbnailUrl {
-                                ArtworkImage(urlString: thumb, targetPx: 96, cornerRadius: 14, isCircle: true)
-                                    .frame(width: 28, height: 28)
-                            } else {
-                                Image(systemName: "gearshape.fill")
-                                    .foregroundColor(.primary)
-                            }
-                        }
-                    }
-                }
-            }
+            .background(BitChordTheme.oledBlack.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
             .refreshable {
                 await loadHome(force: true)
             }
@@ -95,6 +85,70 @@ public struct HomeView: View {
                 await loadHome(force: false)
             }
         }
+    }
+
+    private var bitChordHeader: some View {
+        HStack(spacing: 10) {
+            BitChordLogoMark()
+                .fill(Color.white)
+                .frame(width: 28, height: 19)
+
+            Text("BitChord")
+                .font(.system(size: 28, weight: .bold, design: .rounded))
+                .foregroundColor(.white)
+
+            Spacer()
+
+            Button {
+                appState.isSettingsPresented = true
+            } label: {
+                if let thumb = appState.account?.thumbnailUrl {
+                    ArtworkImage(urlString: thumb, targetPx: 96, cornerRadius: 16, isCircle: true)
+                        .frame(width: 34, height: 34)
+                } else {
+                    Image(systemName: "person.crop.circle")
+                        .font(.title3)
+                        .foregroundColor(.white.opacity(0.85))
+                        .frame(width: 36, height: 36)
+                        .background(Color.white.opacity(0.10), in: Circle())
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+    }
+
+    private var signInBanner: some View {
+        Button {
+            appState.isSignInPresented = true
+        } label: {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(BitChordTheme.accentRed.opacity(0.2))
+                        .frame(width: 42, height: 42)
+                    BitChordLogoMark()
+                        .fill(BitChordTheme.accentRed)
+                        .frame(width: 22, height: 15)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Sign in to YouTube Music")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(.white)
+                    Text("Unlock your mixes, Liked Songs, and playlists")
+                        .font(.caption)
+                        .foregroundColor(.white.opacity(0.65))
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.bold())
+                    .foregroundColor(.white.opacity(0.5))
+            }
+            .padding(12)
+            .bitChordGlassCard(cornerRadius: 16)
+            .padding(.horizontal, 16)
+        }
+        .buttonStyle(.plain)
     }
 
     private func loadHome(force: Bool) async {
